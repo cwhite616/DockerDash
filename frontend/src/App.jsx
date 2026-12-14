@@ -1,5 +1,13 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { connectContainerStats, disconnectContainerStats, reconcileContainerStats, useContainerStats } from './containerStatsStore'
+import { getLatestContainerStat, connectContainerStats, disconnectContainerStats, reconcileContainerStats, useContainerStats } from './containerStatsStore'
+
+const SORT_OPTIONS = [
+  { key: 'name', label: 'Name' },
+  { key: 'port', label: 'Port' },
+  { key: 'status', label: 'Status' },
+  { key: 'cpu', label: 'CPU usage' },
+  { key: 'mem', label: 'Memory usage' },
+]
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('token') || '')
@@ -13,6 +21,17 @@ export default function App() {
   const [globalPhase, setGlobalPhase] = useState('') // '', 'start', 'restart', 'stop'
   const [selected, setSelected] = useState(null)
   const [error, setError] = useState('')
+  const [view, setView] = useState(() => localStorage.getItem('viewMode') === 'list' ? 'list' : 'card')
+  const [sortKey, setSortKey] = useState(() => {
+    const k = localStorage.getItem('sortKey')
+    return SORT_OPTIONS.some(o => o.key === k) ? k : 'name'
+  })
+  const [sortDir, setSortDir] = useState(() => localStorage.getItem('sortDir') === 'desc' ? 'desc' : 'asc')
+  const [liveStats, setLiveStats] = useState({}) // id -> { cpu, mem }, refreshed on an interval so rows don't jump every tick
+
+  useEffect(() => { localStorage.setItem('viewMode', view) }, [view])
+  useEffect(() => { localStorage.setItem('sortKey', sortKey) }, [sortKey])
+  useEffect(() => { localStorage.setItem('sortDir', sortDir) }, [sortDir])
 
   useEffect(() => { if (token) localStorage.setItem('token', token) }, [token])
 
@@ -23,9 +42,50 @@ export default function App() {
     }).catch(() => setAuthMode('password'))
   }, [])
 
-  const sortedContainers = useMemo(() => (
-    [...containers].sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }))
-  ), [containers])
+  const needsLiveStats = sortKey === 'cpu' || sortKey === 'mem'
+  useEffect(() => {
+    if (!needsLiveStats) return
+    const snap = () => {
+      const next = {}
+      for (const c of containers) {
+        const s = getLatestContainerStat(c.id)
+        next[c.id] = { cpu: s?.cpuPercent || 0, mem: s?.memUsage || 0 }
+      }
+      setLiveStats(next)
+    }
+    snap()
+    const t = setInterval(snap, 3000)
+    return () => clearInterval(t)
+  }, [needsLiveStats, containers])
+
+  const sortedContainers = useMemo(() => {
+    const dir = sortDir === 'desc' ? -1 : 1
+    const byName = (a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' })
+    const lowestPort = (c) => {
+      const nums = (c.hostPorts || []).map(p => parseInt(String(p).match(/\d+/)?.[0], 10)).filter(n => Number.isFinite(n))
+      return nums.length ? Math.min(...nums) : null
+    }
+    const cmp = (a, b) => {
+      switch (sortKey) {
+        case 'port': {
+          const pa = lowestPort(a), pb = lowestPort(b)
+          if (pa === null && pb === null) return 0
+          if (pa === null) return 1 // containers without ports always last
+          if (pb === null) return -1
+          return (pa - pb) * dir
+        }
+        case 'status': {
+          const ra = a.state === 'running' ? 0 : 1, rb = b.state === 'running' ? 0 : 1
+          if (ra !== rb) return (ra - rb) * dir
+          return (a.state || '').localeCompare(b.state || '') * dir
+        }
+        case 'cpu': return ((liveStats[a.id]?.cpu || 0) - (liveStats[b.id]?.cpu || 0)) * dir
+        case 'mem': return ((liveStats[a.id]?.mem || 0) - (liveStats[b.id]?.mem || 0)) * dir
+        default: return byName(a, b) * dir
+      }
+    }
+    return [...containers].sort((a, b) => cmp(a, b) || byName(a, b))
+  }, [containers, sortKey, sortDir, liveStats])
 
   const login = async () => {
     const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) })
@@ -128,13 +188,30 @@ export default function App() {
       <main className="app-main">
         {error && <div className="error-banner">{error}</div>}
         {loading && !error && <div className="loading-banner">Loading containers…</div>}
-        <div className="grid">
-          <AllInline token={token} agg={agg} hist={aggHist} containers={containers}
+        <div className="toolbar">
+          <label className="toolbar-group">
+            <span className="toolbar-label">Sort by</span>
+            <select className="toolbar-select" value={sortKey} onChange={e => setSortKey(e.target.value)}>
+              {SORT_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+          </label>
+          <button type="button" className="btn btn-outline toolbar-btn" onClick={() => setSortDir(d => d === 'asc' ? 'desc' : 'asc')}
+            title={sortDir === 'asc' ? 'Ascending' : 'Descending'} aria-label={`Sort direction: ${sortDir === 'asc' ? 'ascending' : 'descending'}`}>
+            {sortDir === 'asc' ? '↑ Asc' : '↓ Desc'}
+          </button>
+          <div className="toolbar-spacer" />
+          <div className="view-toggle" role="group" aria-label="View mode">
+            <button type="button" className={view === 'card' ? 'btn btn-outline view-btn view-btn-active' : 'btn btn-outline view-btn'} aria-pressed={view === 'card'} onClick={() => setView('card')}>Cards</button>
+            <button type="button" className={view === 'list' ? 'btn btn-outline view-btn view-btn-active' : 'btn btn-outline view-btn'} aria-pressed={view === 'list'} onClick={() => setView('list')}>List</button>
+          </div>
+        </div>
+        <div className={view === 'list' ? 'list' : 'grid'}>
+          <AllInline token={token} agg={agg} hist={aggHist} containers={containers} view={view}
             onBroadcast={(action)=> setBroadcast({ action, at: Date.now() })}
             onPhaseChange={(type, active) => setGlobalPhase(active ? type : '')}
           />
           {sortedContainers.map(c => (
-            <ContainerInline key={c.id} container={c} token={token} broadcast={broadcast} globalPhase={globalPhase} />
+            <ContainerInline key={c.id} view={view} container={c} token={token} broadcast={broadcast} globalPhase={globalPhase} />
           ))}
           {containers.length === 0 && !error && (
             <div className="empty-state">No containers found.</div>
@@ -145,7 +222,7 @@ export default function App() {
   )
 }
 
-const ContainerInline = memo(function ContainerInline({ container, token, broadcast, globalPhase }) {
+const ContainerInline = memo(function ContainerInline({ view, container, token, broadcast, globalPhase }) {
   const stats = useContainerStats(container.id)
 
   const uptime = useMemo(() => {
@@ -214,6 +291,34 @@ const ContainerInline = memo(function ContainerInline({ container, token, broadc
   const lowerImage = (container.image || '').toLowerCase()
   const disableRebuild = lowerName.includes('dockerdash') || lowerImage.includes('dockerdash')
 
+  const busyLabel = busy ? (busy==='start'?'Starting…':busy==='restart'?'Restarting…':busy==='stop'?'Stopping…':busy==='pull'?'Rebuilding…':'Working…') : msg
+
+  if (view === 'list') {
+    const lastCpu = cpuSeries.length ? cpuSeries[cpuSeries.length - 1] : 0
+    const lastMem = memSeries.length ? memSeries[memSeries.length - 1] : 0
+    return (
+      <div className="list-row">
+        <div className="list-cell list-cell-name">
+          <div className="card-title">{container.name}</div>
+          <div className="card-subtitle">{container.image}</div>
+        </div>
+        <div className="list-cell list-cell-ports" title="Ports">{(container.hostPorts && container.hostPorts.length>0) ? container.hostPorts.join(', ') : '-'}</div>
+        <div className="list-cell list-cell-status">
+          <span className={isRunning ? 'status status-running' : 'status status-other'}>{container.state}</span>
+          {uptime && <span className="card-meta">{container.state==='running'?'up':'down'} {uptime}</span>}
+        </div>
+        <div className="list-cell list-cell-metric"><span className="card-meta">CPU</span> {lastCpu.toFixed(1)}%</div>
+        <div className="list-cell list-cell-metric"><span className="card-meta">Mem</span> {formatBytes(lastMem)}</div>
+        <div className="list-cell list-cell-actions">
+          <button onClick={() => action('start')} disabled={busy!=='' || isRunning || globalDisableStart || phase==='restarting' || phase==='stopping'} className="btn btn-primary">Start</button>
+          <button onClick={() => action('restart')} disabled={busy!=='' || !isRunning || globalDisableRestart || phase==='starting' || phase==='stopping'} className="btn btn-primary">Restart</button>
+          <button onClick={() => action(killMode ? 'kill' : 'stop')} disabled={busy!=='' || (globalDisableStop) || (phase==='stopping') || (!isRunning && !killMode)} className="btn btn-danger">{killMode ? 'Kill' : 'Stop'}</button>
+          {busyLabel && <span className="status-text">{busyLabel}</span>}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="card">
       <div className="card-title">{container.name}</div>
@@ -252,7 +357,7 @@ const ContainerInline = memo(function ContainerInline({ container, token, broadc
   )
 })
 
-function AllInline({ token, agg, hist, containers, onBroadcast, onPhaseChange }) {
+function AllInline({ view, token, agg, hist, containers, onBroadcast, onPhaseChange }) {
   const uptime = useMemo(() => {
     if (!agg || typeof agg.uptimeSec !== 'number') return undefined
     const diff = Math.max(0, Math.floor(agg.uptimeSec))
@@ -287,6 +392,30 @@ function AllInline({ token, agg, hist, containers, onBroadcast, onPhaseChange })
   const txSeries = (hist && hist.tx && hist.tx.length) ? hist.tx : [agg ? (agg.txRate||0) : 0]
   const ioReadSeries = (hist && hist.r && hist.r.length) ? hist.r : [agg ? (agg.ioReadRate||0) : 0]
   const ioWriteSeries = (hist && hist.w && hist.w.length) ? hist.w : [agg ? (agg.ioWriteRate||0) : 0]
+  if (view === 'list') {
+    return (
+      <div className="list-row">
+        <div className="list-cell list-cell-name">
+          <div className="card-title">All Dockers</div>
+          <div className="card-subtitle">docker:{agg && agg.engineVersion ? agg.engineVersion : 'unknown'}</div>
+        </div>
+        <div className="list-cell list-cell-ports">-</div>
+        <div className="list-cell list-cell-status">
+          <span className="status status-running">system running</span>
+          {uptime && <span className="card-meta">{uptime}</span>}
+        </div>
+        <div className="list-cell list-cell-metric"><span className="card-meta">CPU</span> {cpuSeries[cpuSeries.length - 1].toFixed(1)}%</div>
+        <div className="list-cell list-cell-metric"><span className="card-meta">Mem</span> {formatBytes(memSeries[memSeries.length - 1])}</div>
+        <div className="list-cell list-cell-actions">
+          <button onClick={() => actionAll('start')} disabled={busy!=='' || (containers.every(c => c.state==='running'))} className="btn btn-primary">Start</button>
+          <button onClick={() => actionAll('restart')} disabled={busy!==''} className="btn btn-primary">Restart</button>
+          <button onClick={() => actionAll('stop')} disabled={busy!=='' || (containers.every(c => c.state!=='running'))} className="btn btn-danger">Stop</button>
+          {busy ? <span className="status-text">{busy==='start'?'Starting…':busy==='restart'?'Restarting…':'Stopping…'}</span> : (msg && <span className="status-text">{msg}</span>)}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="card">
       <div className="card-title">All Dockers</div>
