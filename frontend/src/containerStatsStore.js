@@ -112,6 +112,11 @@ export function disconnectContainerStats() {
   ws = null
 }
 
+export function getLatestContainerStat(id) {
+  const arr = statsById.get(String(id || ''))
+  return arr && arr.length ? arr[arr.length - 1] : undefined
+}
+
 function subscribe(id, cb) {
   const key = String(id || '')
   if (!key) return () => {}

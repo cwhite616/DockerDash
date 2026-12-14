@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DockerDash</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#2563eb" />
     <link rel="stylesheet" href="/theme.css" />
     <style>
       html, body, #root { height: 100%; }
@@ -15,6 +19,24 @@
         -moz-osx-font-smoothing: grayscale;
       }
       * { box-sizing: border-box; }
+      .toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 16px 0; flex-wrap: wrap; }
+      .toolbar-group { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+      .toolbar-select { background: var(--surface); color: inherit; border: 1px solid var(--input-border); border-radius: 8px; padding: 6px 8px; font-size: 13px; }
+      .toolbar-btn, .view-btn { flex: none; font-size: 13px; }
+      .toolbar-spacer { flex: 1; }
+      .view-toggle { display: flex; }
+      .view-toggle .view-btn:first-child { border-radius: 8px 0 0 8px; }
+      .view-toggle .view-btn:last-child { border-radius: 0 8px 8px 0; margin-left: -1px; }
+      .view-btn-active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+      .list { display: flex; flex-direction: column; gap: 8px; padding: 16px; }
+      .list-row { display: grid; grid-template-columns: minmax(160px, 2fr) minmax(80px, 1fr) minmax(130px, 1.2fr) 90px 110px minmax(240px, 2fr); gap: 12px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 16px; }
+      .list-row .card-subtitle { margin-bottom: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .list-row .card-title { margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .list-cell { min-width: 0; font-size: 13px; }
+      .list-cell-status { display: flex; flex-direction: column; gap: 2px; }
+      .list-cell-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      .list-cell-actions .btn { flex: 1 1 60px; }
+      @media (max-width: 900px) { .list-row { grid-template-columns: 1fr 1fr; } .list-cell-name, .list-cell-actions { grid-column: 1 / -1; } }
     </style>
   </head>
   <body>
